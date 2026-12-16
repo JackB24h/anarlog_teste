@@ -1,0 +1,56 @@
+name: apk_android
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  APP_VARIANT: staging
+  CI: "1"
+  EXPO_PUBLIC_API_URL: https://api.anarlog.so
+  EXPO_NO_GIT_STATUS: "1"
+  SENTRY_DISABLE_AUTO_UPLOAD: "true"
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Liberar espaco em disco
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/powershell || true
+      - uses: ./.github/actions/pnpm_install
+      - uses: ./.github/actions/rust_install
+        with:
+          platform: android
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: cargo install cargo-ndk --version 4.1.2 --locked
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          log-accepted-android-sdk-licenses: false
+          packages: platform-tools
+      - name: Selecionar o NDK
+        run: |
+          sdkmanager "ndk;27.1.12297006" "ndk;27.0.12077973"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
+      - run: cargo xtask mobile-bridge android
+      - run: pnpm -F @anlg/mobile exec expo prebuild --platform android --no-install
+      - name: Compilar o APK (arm64)
+        working-directory: apps/mobile/android
+        run: |
+          ./gradlew :app:assembleRelease \
+            --no-daemon \
+            -PreactNativeArchitectures=arm64-v8a \
+            -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: anarlog-apk
+          path: apps/mobile/android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
